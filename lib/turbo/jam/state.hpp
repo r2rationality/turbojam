@@ -995,9 +995,10 @@ namespace turbo::jam {
         }
     };
 
+    // (14.13)
     struct is_authorized_res_t {
-        work_exec_result_t result{};
-        gas_t gas_used{};
+        work_exec_result_t result{}; // t-bold
+        gas_t gas_used{}; // g
     };
 
     template<typename CFG>
@@ -1005,6 +1006,28 @@ namespace turbo::jam {
         work_exec_result_t result{};
         segments_t<CFG> exports{};
         gas_t gas_used{};
+
+        static refine_res_t bad(work_exec_result_t r, const gas_t gas_used, const size_t export_count) {
+            return {
+                .result = std::move(r),
+                .exports = decltype(exports)(export_count),
+                .gas_used = gas_used,
+            };
+        }
+    };
+
+    template<typename CFG>
+    struct compute_work_report_res_t {
+        work_report_t<CFG> work_report;
+        segments_t<CFG> exports;
+
+        void serialize(auto &archive) {
+            using namespace std::string_view_literals;
+            archive.process("work_report"sv, work_report);
+            archive.process("exported_segments"sv, exports);
+        }
+
+        bool operator==(const compute_work_report_res_t &) const =default;
     };
 
     // JAM (4.4) - lowercase sigma
@@ -1127,11 +1150,12 @@ namespace turbo::jam {
         static void verify_ticket_signatures(const entropy_buffer_t &new_eta,
             const bandersnatch_ring_commitment_t &new_gamma_z, const tickets_extrinsic_t<CFG> &tickets);
 
-        static is_authorized_res_t is_authorized(const work_package_t<CFG> &p, core_index_t c,
-            const time_slot_t<CFG> &tau, const accounts_t<CFG> &services);
+        static is_authorized_res_t is_authorized(const work_package_t<CFG> &p, core_index_t c, const accounts_t<CFG> &services);
         static refine_res_t<CFG> refine(core_index_t c, uint16_t i, const work_package_t<CFG> &p,
             const byte_sequence_t &r, const sequence_t<segments_t<CFG>> &all_imports, uint16_t export_offset,
             const accounts_t<CFG> &services);
+        static compute_work_report_res_t<CFG> compute_work_report(const work_package_t<CFG> &p, core_index_t c, segment_root_lookup_t l,
+            validator_set_size_t<CFG> v, const accounts_t<CFG> &services);
     private:
         friend struct accumulate_test_access_t;
 

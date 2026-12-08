@@ -26,28 +26,27 @@ namespace turbo::jam {
     };
 
     template<typename CFG>
-    struct host_service_params_t {
+    struct host_service_params_base_t {
         machine::machine_t &m;
+        fetch_params_t<CFG> fetch;
+        account_updates_t<CFG> *services = nullptr;
+        std::optional<service_id_t> service_id{};
+        std::optional<time_slot_t<CFG>> slot{};
+    };
+
+    template<typename CFG>
+    struct host_service_params_ext_t {
         account_updates_t<CFG> &services;
         service_id_t service_id;
         time_slot_t<CFG> slot;
-        fetch_params_t<CFG> fetch;
     };
 
     template<typename CFG>
     struct host_service_base_t {
-        host_service_base_t(host_service_params_t<CFG> params);
+        host_service_base_t(host_service_params_base_t<CFG> params);
     protected:
-        struct service_lookup_res_t {
-            service_id_t id;
-            std::optional<service_info_t<CFG>> account;
-        };
+        const host_service_params_base_t<CFG> _p;
 
-        const host_service_params_t<CFG> _p;
-
-        // helper methods
-        service_info_t<CFG> _service_info() const;
-        service_lookup_res_t _get_service(machine::register_val_t id);
         void _write_memory(const machine::register_val_t offset, const buffer data)
         {
             // A failed host call must not write a prefix before faulting on a later page.
@@ -114,11 +113,32 @@ namespace turbo::jam {
         void gas();
         void grow_heap();
         void fetch();
+        void log();
+    };
+
+    template<typename CFG>
+    struct host_service_ext_t: host_service_base_t<CFG> {
+        host_service_ext_t(host_service_params_base_t<CFG> p, host_service_params_ext_t<CFG> e):
+            host_service_base_t<CFG>{std::move(p)},
+            _e{std::move(e)}
+        {}
+    protected:
+        struct service_lookup_res_t {
+            service_id_t id;
+            std::optional<service_info_t<CFG>> account;
+        };
+
+        const host_service_params_ext_t<CFG> _e;
+
+        // helper methods
+        service_info_t<CFG> _service_info() const;
+        service_lookup_res_t _get_service(machine::register_val_t id);
+
+        // General functions
         void lookup();
         void read();
         void write();
         void info();
-        void log();
     };
 
     template<typename CFG>
@@ -126,7 +146,7 @@ namespace turbo::jam {
         using base_type = host_service_base_t<CFG>;
         using base_type::base_type;
 
-        host_service_is_authorized_t(host_service_params_t<CFG> params);
+        host_service_is_authorized_t(host_service_params_base_t<CFG> params);
         [[nodiscard]] machine::host_call_res_t call(machine::register_val_t id) noexcept;
     };
 
@@ -179,10 +199,8 @@ namespace turbo::jam {
     };
 
     template<typename CFG>
-    struct host_service_refine_t: protected host_service_base_t<CFG> {
-        using base_type = host_service_base_t<CFG>;
-
-        host_service_refine_t(host_service_params_t<CFG> params, uint16_t export_offset);
+    struct host_service_refine_t: protected host_service_ext_t<CFG> {
+        host_service_refine_t(host_service_params_base_t<CFG> p, host_service_params_ext_t<CFG> e, uint16_t export_offset);
         [[nodiscard]] machine::host_call_res_t call(machine::register_val_t id) noexcept;
     private:
         const uint16_t _export_offset = 0; // sigma
@@ -200,10 +218,8 @@ namespace turbo::jam {
     };
 
     template<typename CFG>
-    struct host_service_accumulate_t: protected host_service_base_t<CFG> {
-        using base_type = host_service_base_t<CFG>;
-
-        host_service_accumulate_t(host_service_params_t<CFG> params,
+    struct host_service_accumulate_t: protected host_service_ext_t<CFG> {
+        host_service_accumulate_t(host_service_params_base_t<CFG> p, host_service_params_ext_t<CFG> e,
             accumulate_context_t<CFG> &ctx_ok, accumulate_context_t<CFG> &ctx_err);
         [[nodiscard]] machine::host_call_res_t call(machine::register_val_t id) noexcept;
     private:

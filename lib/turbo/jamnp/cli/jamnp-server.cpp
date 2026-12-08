@@ -36,7 +36,7 @@ namespace turbo::cli::jamnp_server {
         {
             std::optional<file::tmp_directory> tmp_dir{};
             std::optional<std::filesystem::path> data_path{};
-            const auto dev_val_idx = from_str<uint32_t>(opts.at("dev-validator").value().c_str());
+            const auto dev_val_idx = from_text<uint32_t>(opts.at("dev-validator").value());
             if (const auto opt_it = opts.find("data-path"); opt_it != opts.end() && opt_it->second) {
                 data_path.emplace(*opt_it->second);
             } else {

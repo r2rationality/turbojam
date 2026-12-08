@@ -40,7 +40,8 @@ namespace {
         accumulate_context_t<cfg> ok{actor, entropy_t{}, slot, mutable_state_t<cfg>{accounts, {}}};
         accumulate_context_t<cfg> err{ok};
         host_service_accumulate_t<cfg> host{
-            {.m=m, .services=ok.state.services, .service_id=actor, .slot=slot, .fetch={}},
+            {.m=m, .fetch={}},
+            {.services=ok.state.services, .service_id=actor, .slot=slot},
             ok, err
         };
 
@@ -56,7 +57,11 @@ namespace {
         host_service_refine_t<cfg> host;
 
         explicit refine_host_fixture_t(const uint16_t export_offset=0):
-            host{{.m=m, .services=services, .service_id=actor, .slot=slot, .fetch={}}, export_offset}
+            host{
+            {.m=m, .fetch={}},
+                {.services=services, .service_id=actor, .slot=slot},
+                export_offset
+            }
         {
         }
 
@@ -304,7 +309,9 @@ suite turbo_jam_host_service_suite = [] {
                 const byte_sequence_t payload{0xab};
                 package.items.back().payload = payload;
                 host_service_refine_t<refine_host_fixture_t::cfg> host{
-                    {.m=f.m, .services=f.services, .service_id=f.actor, .slot=f.slot, .fetch={.package=&package}}, 0
+                    {.m=f.m, .fetch={.package=&package}},
+                    {.services=f.services, .service_id=f.actor, .slot=f.slot},
+                    0U
                 };
                 expect(std::holds_alternative<std::monostate>(f.call_host(host, host_call_t::fetch, {f.data_address, 0, payload.size(), 13, 0, 0})));
                 expect_equal(payload.size(), f.m.regs()[7]);

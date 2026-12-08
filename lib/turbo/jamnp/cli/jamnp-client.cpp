@@ -32,7 +32,7 @@ namespace turbo::cli::jamnp_client {
             const auto &request = args.at(0);
             const auto key_pair = crypto::ed25519::create_from_seed(crypto::ed25519::seed_t::from_hex("0000000000000000000000000000000000000000000000000000000000000000"));
             auto cert = jamnp::make_cert(key_pair);
-            jamnp::address_t server_addr{*opts.at("host"), from_str<uint16_t>(opts.at("port").value().c_str())};
+            jamnp::address_t server_addr{*opts.at("host"), from_text<uint16_t>(opts.at("port").value())};
             logger::info("connecting to {}", server_addr);
             jamnp::client_t<config_tiny> client{server_addr, "turbojam", "jamnp-s/0/b5af8eda", std::move(cert)};
             logger::info("created a JAMNP client for {} request", request);

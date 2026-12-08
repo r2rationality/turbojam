@@ -5,6 +5,7 @@
 #include <boost/json.hpp>
 #include <turbo/common/bytes.hpp>
 #include <turbo/common/serializable.hpp>
+#include <turbo/common/text.hpp>
 
 namespace turbo::codec::json {
     using namespace boost::json;
@@ -29,6 +30,9 @@ namespace turbo::codec::json {
     extern void save_pretty(std::ostream& os, value const &jv, std::string *indent = nullptr);
     extern std::string serialize_pretty(const value &jv);
     extern void save_pretty(const std::string &path, const value &jv);
+
+    template<typename T>
+    T from_json(const value &j);
 
     struct decoder: archive_t {
         decoder(const boost::json::value &jv)
@@ -97,6 +101,16 @@ namespace turbo::codec::json {
                     jv_dec.process(key_name, k);
                     typename T::mapped_type v;
                     jv_dec.process(val_name, v);
+                    const auto [it, created] = val.try_emplace(std::move(k), std::move(v));
+                    if (!created) [[unlikely]]
+                        throw error{"a map contains non-unique items: {}", typeid(val).name()};
+                }
+            } else if constexpr (map_raw_c<T>) {
+                const auto &jm = jv.as_object();
+                val.clear();
+                for (const auto &[key, jv]: jm) {
+                    auto k = turbo::from_text<typename T::key_type>(key);
+                    auto v = from_json<typename T::mapped_type>(jv);
                     const auto [it, created] = val.try_emplace(std::move(k), std::move(v));
                     if (!created) [[unlikely]]
                         throw error{"a map contains non-unique items: {}", typeid(val).name()};

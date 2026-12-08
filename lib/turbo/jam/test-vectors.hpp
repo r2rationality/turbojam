@@ -12,4 +12,10 @@ namespace turbo::jam {
         static const std::filesystem::path test_dir{file::install_path("test/jam-test-vectors")};
         return (test_dir / subdir).string();
     }
+
+    inline std::string test_refine_vector_dir(const std::string_view subdir)
+    {
+        static const std::filesystem::path test_dir{file::install_path("test/jam-refine-vectors")};
+        return (test_dir / subdir).string();
+    }
 }

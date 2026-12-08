@@ -509,15 +509,17 @@ namespace turbo::jam {
                     static_cast<buffer>(*code), 5U, gas_limit, arg_enc.bytes(),
                     [&](machine::machine_t &m) {
                         host_service.emplace(
-                            host_service_params_t<CFG>{
+                            host_service_params_base_t<CFG>{
                                 .m=m,
-                                .services=ctx_ok.state.services,
-                                .service_id=service_id,
-                                .slot=slot,
                                 .fetch={
                                     .nonce=&new_eta0,
                                     .inputs=&inputs
                                 }
+                            },
+                            host_service_params_ext_t<CFG>{
+                                .services=ctx_ok.state.services,
+                                .service_id=service_id,
+                                .slot=slot,
                             },
                             ctx_ok,
                             ctx_err
@@ -793,8 +795,8 @@ namespace turbo::jam {
                 report_deps_t deps{};
                 for (const auto &h: r.context.prerequisites)
                     deps.emplace_hint(deps.end(), h);
-                for (const auto &l: r.segment_root_lookup)
-                    deps.emplace_hint(deps.end(), l.work_package_hash);
+                for (const auto &[work_package_hash, segment_tree_root]: r.segment_root_lookup)
+                    deps.emplace_hint(deps.end(), work_package_hash);
                 queued.emplace_back(r, std::move(deps));
             }
         }
@@ -900,15 +902,14 @@ namespace turbo::jam {
     }
 
     template<typename CFG>
-    is_authorized_res_t state_t<CFG>::is_authorized(const work_package_t<CFG> &p, const core_index_t c,
-        const time_slot_t<CFG> &tau, const accounts_t<CFG> &services)
+    is_authorized_res_t state_t<CFG>::is_authorized(const work_package_t<CFG> &p, const core_index_t c, const accounts_t<CFG> &services)
     {
         p.validate_limits();
         const auto code = services.historical_lookup(p.auth_code_host, p.context.lookup_anchor_slot, p.auth_code_hash);
         if (!code) [[unlikely]]
             return {work_result_bad_code_t{}};
         if (code->size() > CFG::WA_max_is_authorized_code_size) [[unlikely]]
-            return {work_result_code_oversize_t{}};
+            return {work_result_bad_code_t{}};
         const encoder args{c};
         account_updates_t<CFG> accs{services};
         std::optional<host_service_is_authorized_t<CFG>> host_service{};
@@ -916,11 +917,8 @@ namespace turbo::jam {
             *code, 0U, CFG::GI_max_is_authorized_gas, args.bytes(),
             [&](machine::machine_t &m) {
                 host_service.emplace(
-                    host_service_params_t<CFG>{
+                    host_service_params_base_t<CFG>{
                         .m=m,
-                        .services=accs,
-                        .service_id=p.auth_code_host,
-                        .slot=tau,
                         .fetch={
                             .package=&p
                         }
@@ -960,7 +958,7 @@ namespace turbo::jam {
         if (!code) [[unlikely]]
             return {work_result_bad_code_t{}};
         if (code->size() > CFG::WC_max_service_code_size) [[unlikely]]
-            return {work_result_code_oversize_t{}};
+            return {work_result_bad_code_t{}};
         encoder args{};
         args.uint_varlen(c);
         args.uint_varlen(i);
@@ -975,11 +973,8 @@ namespace turbo::jam {
             *code, 0U, w.refine_gas_limit, args.bytes(),
             [&](machine::machine_t &m) {
                 host_service.emplace(
-                    host_service_params_t<CFG>{
+                    host_service_params_base_t<CFG>{
                         .m=m,
-                        .services=accs,
-                        .service_id=p.auth_code_host,
-                        .slot=p.context.lookup_anchor_slot,
                         .fetch={
                             .package=&p,
                             .nonce=&h0,
@@ -987,6 +982,11 @@ namespace turbo::jam {
                             .refined_item_index=&i,
                             .imports=&all_imports
                         }
+                    },
+                    host_service_params_ext_t<CFG>{
+                        .services=accs,
+                        .service_id=p.auth_code_host,
+                        .slot=p.context.lookup_anchor_slot,
                     },
                     export_offset
                 );
@@ -1008,6 +1008,71 @@ namespace turbo::jam {
                 return {work_result_panic_t{}, {}, res.gas_used};
             }
         }, std::move(res.result));
+    }
+
+    // (14.13)
+    template <typename CFG>
+    compute_work_report_res_t<CFG> state_t<CFG>::compute_work_report(const work_package_t<CFG> &p, const core_index_t c,
+        segment_root_lookup_t l, const validator_set_size_t<CFG> v, const accounts_t<CFG> &services)
+    {
+        auto auth = is_authorized(p, c, services);
+        if (!std::holds_alternative<work_result_ok_t>(auth.result)) [[unlikely]]
+            throw error{"is_authorized failed: {}", auth.result};
+        auto &t = std::get<work_result_ok_t>(auth.result).data;
+        if (t.size() > CFG::WR_max_blobs_size) [[unlikely]]
+            throw error{"is_authorized result too big: {}", t.size()};
+        boost::container::flat_set<opaque_hash_t> my_l{};
+        for (const auto &wi: p.items) {
+            for (const auto &i: wi.import_segments) {
+                if (i.has_work_package_hash())
+                    my_l.emplace_hint(my_l.end(), i.tree_root);
+            }
+        }
+        {
+            if (my_l.size() != l.size()) [[unlikely]]
+                throw error{"segment_root lookup dictionary is incorrect!"};
+            auto my_it = my_l.begin();
+            for (auto l_it = l.begin(); l_it != l.end(); ++l_it, ++my_it) {
+                if (l_it->first != *my_it) [[unlikely]]
+                throw error{"segment_root lookup dictionary is incorrect!"};
+            }
+        }
+        work_report_t<CFG> res{
+            .package_spec=work_package_spec_t::from_package(p),
+            .context=p.context,
+            .core_index=c,
+            .authorizer_hash=p.auth_code_hash,
+            .auth_gas_used=auth.gas_used,
+            .auth_output=std::move(t),
+            .segment_root_lookup=std::move(l)
+        };
+        sequence_t<segments_t<CFG>> all_imports{};
+        segments_t<CFG> exports{};
+        uint16_t export_offset = 0;
+        size_t output_size = t.size();
+        auto checked_refine = [&](const uint16_t i, const work_item_t &wi) -> refine_res_t<CFG> {
+            auto ref = refine(c, i, p, res.auth_output, all_imports, export_offset, services);
+            if (std::holds_alternative<work_result_ok_t>(ref.result)) {
+                const auto &r = std::get<work_result_ok_t>(ref.result).data;
+                if (std::numeric_limits<decltype(output_size)>::max() - output_size < r.size()) [[unlikely]]
+                    return refine_res_t<CFG>::bad(work_result_oversize_t{}, ref.gas_used, wi.export_count);
+                output_size += std::get<work_result_ok_t>(ref.result).data.size();
+                if (output_size > CFG::WR_max_blobs_size) [[unlikely]]
+                    return refine_res_t<CFG>::bad(work_result_oversize_t{}, ref.gas_used, wi.export_count);
+            }
+            if (ref.exports.size() != wi.export_count) [[unlikely]]
+                return refine_res_t<CFG>::bad(work_result_bad_exports_t{}, ref.gas_used, wi.export_count);
+            if (!std::holds_alternative<work_result_ok_t>(ref.result))
+                return refine_res_t<CFG>::bad(std::move(ref.result), ref.gas_used, wi.export_count);
+            return ref;
+        };
+        for (const auto &[i, wi]: p.items | std::views::enumerate) {
+            auto ref = checked_refine(i, wi);
+            export_offset += wi.export_count;
+            res.results.emplace_back(wi, std::move(ref.result), ref.gas_used);
+            exports.insert_range(exports.end(), std::move(ref.exports));
+        }
+        return {std::move(res), std::move(exports)};
     }
 
     template <typename CFG>
@@ -1160,8 +1225,8 @@ namespace turbo::jam {
                         throw err_dependency_missing_t{};
                 }
 
-                for (const auto &s: g.report.segment_root_lookup) {
-                    if (!known_exports.contains({s.work_package_hash, s.segment_tree_root})) [[unlikely]]
+                for (const auto &[work_package_hash, segment_tree_root]: g.report.segment_root_lookup) {
+                    if (!known_exports.contains({work_package_hash, segment_tree_root})) [[unlikely]]
                         throw err_segment_root_lookup_invalid_t{};
                 }
 

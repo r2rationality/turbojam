@@ -63,7 +63,7 @@ suite turbo_jam_state_suite = [] {
 
         item.refine_gas_limit = cfg::GR_max_refine_gas + 1;
         expect(throws([&] { (void)run(); })) << "refine rejects an invalid package before execution";
-        expect(throws([&] { (void)state_t<cfg>::is_authorized(package, 0, {}, accounts); }))
+        expect(throws([&] { (void)state_t<cfg>::is_authorized(package, 0, accounts); }))
             << "authorization rejects an invalid package before execution";
     };
     "turbo::jam::account_updates"_test = [] {

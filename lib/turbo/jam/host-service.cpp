@@ -12,14 +12,14 @@ namespace turbo::jam {
     using namespace std::string_view_literals;
 
     template<typename CFG>
-    host_service_base_t<CFG>::host_service_base_t(host_service_params_t<CFG> params):
-        _p{std::move(params)}
+    host_service_base_t<CFG>::host_service_base_t(host_service_params_base_t<CFG> p):
+        _p{std::move(p)}
     {
     }
 
     template<typename CFG>
-    host_service_is_authorized_t<CFG>::host_service_is_authorized_t(host_service_params_t<CFG> params):
-        host_service_base_t<CFG>{std::move(params)}
+    host_service_is_authorized_t<CFG>::host_service_is_authorized_t(host_service_params_base_t<CFG> p):
+        host_service_base_t<CFG>{std::move(p)}
     {
         logger::trace("host service is_authorized started");
     }
@@ -43,8 +43,8 @@ namespace turbo::jam {
     }
 
     template<typename CFG>
-    host_service_refine_t<CFG>::host_service_refine_t(host_service_params_t<CFG> params, const uint16_t export_offset):
-        host_service_base_t<CFG>{std::move(params)},
+    host_service_refine_t<CFG>::host_service_refine_t(host_service_params_base_t<CFG> p, host_service_params_ext_t<CFG> e, const uint16_t export_offset):
+        host_service_ext_t<CFG>{std::move(p), std::move(e)},
         _export_offset{export_offset}
     {
         logger::trace("host service refine started");
@@ -82,7 +82,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::historical_lookup() {
         const auto [s, h, o, f0, z] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10, 11>{});
         logger::trace("gas: {} service: {} host_service::historical_lookup s: {} h: 0x{:x} o: 0x{:x} f0: {} z: {}",
-            this->_p.m.gas(), this->_p.service_id, s, h, o, f0, z);
+            this->_p.m.gas(), this->_e.service_id, s, h, o, f0, z);
         this->_consume_octet_rated_gas(264U, z, 1125U);
         opaque_hash_t preimage_hash;
         static_assert(sizeof(preimage_hash) == 32U);
@@ -90,7 +90,7 @@ namespace turbo::jam {
         const auto [s_id, a] = this->_get_service(s);
         std::optional<buffer> v{};
         if (a) {
-            v = this->_p.services.historical_lookup(s_id, this->_p.slot, preimage_hash);
+            v = this->_e.services.historical_lookup(s_id, this->_e.slot, preimage_hash);
         }
         if (v) {
             const auto f = std::min(f0, v->size());
@@ -106,7 +106,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::export_() {
         const auto [p, requested_size] = this->_p.m.regs(std::index_sequence<7, 8>{});
         logger::trace("gas: {} service: {} host_service::export p: 0x{:x} requested_size: {}",
-            this->_p.m.gas(), this->_p.service_id, p, requested_size);
+            this->_p.m.gas(), this->_e.service_id, p, requested_size);
         this->_p.m.consume_gas(3521U);
         const auto z = std::min(requested_size, CFG::WG_segment_size);
         segment_t<CFG> x{};
@@ -125,7 +125,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::machine() {
         const auto [po, pz, i] = this->_p.m.regs(std::index_sequence<7, 8, 9>{});
         logger::trace("gas: {} service: {} host_service::machine po: 0x{:x} pz: {} i: 0x{:x}",
-            this->_p.m.gas(), this->_p.service_id, po, pz, i);
+            this->_p.m.gas(), this->_e.service_id, po, pz, i);
         this->_consume_octet_rated_gas(112U, pz, 1862U);
         if (this->_machines.size() >= 63U) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::full);
@@ -153,7 +153,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::peek() {
         const auto [n, o, s, z] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10>{});
         logger::trace("gas: {} service: {} host_service::peek n: {} o: 0x{:x} s: 0x{:x} z: {}",
-            this->_p.m.gas(), this->_p.service_id, n, o, s, z);
+            this->_p.m.gas(), this->_e.service_id, n, o, s, z);
         this->_consume_octet_rated_gas(336U, z, 377U);
         if (auto ex = this->_p.m.mem_writable(o, z); ex) [[unlikely]]
             throw std::move(*ex);
@@ -174,7 +174,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::poke() {
         const auto [n, s, o, z] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10>{});
         logger::trace("gas: {} service: {} host_service::poke n: {} s: 0x{:x} o: 0x{:x} z: {}",
-            this->_p.m.gas(), this->_p.service_id, n, s, o, z);
+            this->_p.m.gas(), this->_e.service_id, n, s, o, z);
         this->_consume_octet_rated_gas(224U, z, 297U);
         if (auto ex = this->_p.m.mem_readable(s, z); ex) [[unlikely]]
             throw std::move(*ex);
@@ -195,7 +195,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::pages() {
         const auto [n, p, c, r] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10>{});
         logger::trace("gas: {} service: {} host_service::pages n: {} p: {} c: {} r: {}",
-            this->_p.m.gas(), this->_p.service_id, n, p, c, r);
+            this->_p.m.gas(), this->_e.service_id, n, p, c, r);
         switch (r) {
             case 0: // free
                 this->_consume_count_rated_gas(118ULL, c, 212ULL);
@@ -237,7 +237,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::invoke() {
         const auto [n, o] = this->_p.m.regs(std::index_sequence<7, 8>{});
         logger::trace("gas: {} service: {} host_service::invoke n: {} o: 0x{:x}",
-            this->_p.m.gas(), this->_p.service_id, n, o);
+            this->_p.m.gas(), this->_e.service_id, n, o);
         this->_p.m.consume_gas(968U);
         if (auto ex = this->_p.m.mem_writable(o, 112U); ex) [[unlikely]]
             throw std::move(*ex);
@@ -294,7 +294,7 @@ namespace turbo::jam {
     void host_service_refine_t<CFG>::expunge() {
         const auto [n] = this->_p.m.regs(std::index_sequence<7>{});
         logger::trace("gas: {} service: {} host_service::expunge n: {}",
-            this->_p.m.gas(), this->_p.service_id, n);
+            this->_p.m.gas(), this->_e.service_id, n);
         this->_p.m.consume_gas(335ULL);
         const auto pc = this->_machines.erase(n);
         if (!pc) [[unlikely]] {
@@ -305,27 +305,27 @@ namespace turbo::jam {
     }
 
     template <typename CFG>
-    service_info_t<CFG> host_service_base_t<CFG>::_service_info() const {
-        auto info = this->_p.services.info_get(this->_p.service_id);
+    service_info_t<CFG> host_service_ext_t<CFG>::_service_info() const {
+        auto info = this->_e.services.info_get(this->_e.service_id);
         if (!info) [[unlikely]]
             throw machine::exit_panic_t{};
         return std::move(*info);
     }
 
     template<typename CFG>
-    host_service_base_t<CFG>::service_lookup_res_t host_service_base_t<CFG>::_get_service(machine::register_val_t id)
+    host_service_ext_t<CFG>::service_lookup_res_t host_service_ext_t<CFG>::_get_service(machine::register_val_t id)
     {
         if (id == std::numeric_limits<machine::register_val_t>::max())
-            id = _p.service_id;
+            id = _e.service_id;
         if (id > std::numeric_limits<service_id_t>::max()) [[unlikely]]
             return {static_cast<service_id_t>(id), {}};
-        return {static_cast<service_id_t>(id), _p.services.info_get(id)};
+        return {static_cast<service_id_t>(id), _e.services.info_get(id)};
     }
 
     template<typename CFG>
     void host_service_base_t<CFG>::gas()
     {
-        logger::trace("gas: {} service: {} host_service::gas", this->_p.m.gas(), this->_p.service_id);
+        logger::trace("gas: {} host_service::gas", this->_p.m.gas());
         _p.m.consume_gas(48U);
         _p.m.set_reg(7, _p.m.gas());
     }
@@ -334,8 +334,7 @@ namespace turbo::jam {
     void host_service_base_t<CFG>::grow_heap()
     {
         const auto [new_heap_end] = this->_p.m.regs(std::index_sequence<7>{});
-        logger::trace("gas: {} service: {} host_service::grow_heap new_heap_end: {}",
-            this->_p.m.gas(), this->_p.service_id, new_heap_end);
+        logger::trace("gas: {} host_service::grow_heap new_heap_end: {}", this->_p.m.gas(), new_heap_end);
         this->_p.m.consume_gas(275ULL);
         const auto bounds = this->_p.m.heap_bounds();
         if (new_heap_end <= bounds.current || new_heap_end > bounds.maximum) [[unlikely]] {
@@ -351,8 +350,8 @@ namespace turbo::jam {
     void host_service_base_t<CFG>::fetch()
     {
         const auto [o, f0, z, kind, index, subindex] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10, 11, 12>{});
-        logger::trace("gas: {} service: {} host_service::fetch o: 0x{:x} f0: {} z: {} kind: {} index: {} subindex: {}",
-            this->_p.m.gas(), this->_p.service_id, o, f0, z, kind, index, subindex);
+        logger::trace("gas: {} host_service::fetch o: 0x{:x} f0: {} z: {} kind: {} index: {} subindex: {}",
+            this->_p.m.gas(), o, f0, z, kind, index, subindex);
         static constexpr std::array<std::pair<uint32_t, uint32_t>, 16> gas_costs{{
             {390U, 0U}, {103U, 0U}, {80U, 96U}, {85U, 96U},
             {85U, 96U}, {171U, 0U}, {171U, 0U}, {85U, 96U},
@@ -509,75 +508,75 @@ namespace turbo::jam {
     }
 
     template<typename CFG>
-    void host_service_base_t<CFG>::lookup()
+    void host_service_ext_t<CFG>::lookup()
     {
         const auto [s, h, o, f0, z] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10, 11>{});
         logger::trace("gas: {} service: {} host_service::lookup s: {} h: 0x{:x} o: 0x{:x} f0: {} z: {}",
-            this->_p.m.gas(), this->_p.service_id, s, h, o, f0, z);
+            this->_p.m.gas(), _e.service_id, s, h, o, f0, z);
         this->_consume_octet_rated_gas(248U, z, 600U);
         const auto [s_id, a] = _get_service(s);
-        const opaque_hash_t key{_p.m.mem_read(h, 32)};
+        const opaque_hash_t key{this->_p.m.mem_read(h, 32)};
         std::optional<uint8_vector> val{};
         if (a) {
-            val = _p.services.preimage_get(s_id, key);
+            val = _e.services.preimage_get(s_id, key);
         }
         if (val) {
             const auto f = std::min(f0, val->size());
             const auto l = std::min(z, val->size() - f);
             this->_write_memory(o, static_cast<buffer>(*val).subbuf(f, l));
-            _p.m.set_reg(7, val->size());
+            this->_p.m.set_reg(7, val->size());
         } else {
-            _p.m.set_reg(7, machine::host_call_res_t::none);
+            this->_p.m.set_reg(7, machine::host_call_res_t::none);
         }
     }
 
     template<typename CFG>
-    void host_service_base_t<CFG>::read() {
+    void host_service_ext_t<CFG>::read() {
         const auto [s, ko, kz, o, f0, vz] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10, 11, 12>{});
         logger::trace("gas: {} service: {} host_service::read s: {} ko: 0x{:x} kz: {} o: 0x{:x} f0: {} vz: {}",
-            this->_p.m.gas(), this->_p.service_id, s, ko, kz, o, f0, vz);
+            this->_p.m.gas(), this->_e.service_id, s, ko, kz, o, f0, vz);
         this->_consume_octet_rated_gas(1736U, kz, 2407U);
         this->_consume_octet_rated_gas(248U, vz);
         const auto [s_id, a] = _get_service(s);
-        const auto key = _p.m.mem_read(ko, kz);
+        const auto key = this->_p.m.mem_read(ko, kz);
         std::optional<uint8_vector> val {};
         if (a) {
-            val = _p.services.storage_get(s_id, key);
+            val = _e.services.storage_get(s_id, key);
         }
         if (val) {
             const auto f = std::min(f0, val->size());
             const auto l = std::min(vz, val->size() - f);
             this->_write_memory(o, static_cast<buffer>(*val).subbuf(f, l));
-            _p.m.set_reg(7, val->size());
+            this->_p.m.set_reg(7, val->size());
         } else {
-            _p.m.set_reg(7, machine::host_call_res_t::none);
+            this->_p.m.set_reg(7, machine::host_call_res_t::none);
         }
     }
 
     template<typename CFG>
-    void host_service_base_t<CFG>::write() {
+    void host_service_ext_t<CFG>::write() {
         const auto [ko, kz, vo, vz] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10>{});
         logger::trace("gas: {} service: {} host_service::write ko: 0x{:x} kz: {} vo: 0x{:x} vz: {}",
-            this->_p.m.gas(), this->_p.service_id, ko, kz, vo, vz);
+            this->_p.m.gas(), this->_e.service_id, ko, kz, vo, vz);
         this->_consume_octet_rated_gas(3358U, kz, 2442U);
         this->_consume_octet_rated_gas(216U, vz);
-        const auto key = _p.m.mem_read(ko, kz);
-        const auto val_data = _p.m.mem_read(vo, vz);
-        const auto set_res = _p.services.storage_set(_p.service_id, key, std::move(val_data));
+        const auto key = this->_p.m.mem_read(ko, kz);
+        const auto val_data = this->_p.m.mem_read(vo, vz);
+        const auto set_res = _e.services.storage_set(_e.service_id, key, std::move(val_data));
         if (set_res.ok) {
-            _p.m.set_reg(7, set_res.prev_size.value_or(machine::host_call_res_t::none));
+            this->_p.m.set_reg(7, set_res.prev_size.value_or(machine::host_call_res_t::none));
         } else {
-            _p.m.set_reg(7, machine::host_call_res_t::full);
+            this->_p.m.set_reg(7, machine::host_call_res_t::full);
         }
     }
 
     template<typename CFG>
-    void host_service_base_t<CFG>::info()
+    void host_service_ext_t<CFG>::info()
     {
         const auto [s, o, f0, z] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10>{});
         logger::trace("gas: {} service: {} host_service::info s: {} o: 0x{:x} f0: {} z: {}",
-            this->_p.m.gas(), this->_p.service_id, s, o, f0, z);
-        _p.m.consume_gas(703U);
+            this->_p.m.gas(), this->_e.service_id, s, o, f0, z);
+        this->_p.m.consume_gas(703U);
         const auto [a_id, a] = _get_service(s);
         std::optional<uint8_vector> v{};
         if (a) {
@@ -598,9 +597,9 @@ namespace turbo::jam {
             const auto f = std::min(f0, v->size());
             const auto l = std::min(z, v->size() - f);
             this->_write_memory(o, static_cast<buffer>(*v).subbuf(f, l));
-            _p.m.set_reg(7, v->size());
+            this->_p.m.set_reg(7, v->size());
         } else {
-            _p.m.set_reg(7, machine::host_call_res_t::none);
+            this->_p.m.set_reg(7, machine::host_call_res_t::none);
         }
     }
 
@@ -608,8 +607,8 @@ namespace turbo::jam {
     void host_service_base_t<CFG>::log()
     {
         const auto [level, target_offset, target_size, message_offset, message_size] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10, 11>{});
-        logger::trace("gas: {} service: {} host_service::log level: {} target_offset: 0x{:x} target_size: {} message_offset: 0x{:x} message_size: {}",
-            this->_p.m.gas(), this->_p.service_id, level, target_offset, target_size, message_offset, message_size);
+        logger::trace("gas: {} host_service::log level: {} target_offset: 0x{:x} target_size: {} message_offset: 0x{:x} message_size: {}",
+            this->_p.m.gas(), level, target_offset, target_size, message_offset, message_size);
         this->_p.m.consume_gas(1000U);
         std::optional<std::string> target {};
         if (target_offset != 0 || target_size != 0)
@@ -619,9 +618,9 @@ namespace turbo::jam {
     }
 
     template<typename CFG>
-    host_service_accumulate_t<CFG>::host_service_accumulate_t(host_service_params_t<CFG> params,
+    host_service_accumulate_t<CFG>::host_service_accumulate_t(host_service_params_base_t<CFG> p, host_service_params_ext_t<CFG> e,
             accumulate_context_t<CFG> &ctx_ok, accumulate_context_t<CFG> &ctx_err):
-        base_type{std::move(params)},
+        host_service_ext_t<CFG>{std::move(p), std::move(e)},
         _ok{ctx_ok},
         _err{ctx_err}
     {
@@ -672,7 +671,7 @@ namespace turbo::jam {
     {
         const auto [m, a, v, r, o, n] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10, 11, 12>{});
         logger::trace("gas: {} service: {} host_service::bless m: {} a: 0x{:x} v: {} r: {} o: 0x{:x} n: {}",
-            this->_p.m.gas(), this->_p.service_id, m, a, v, r, o, n);
+            this->_p.m.gas(), this->_e.service_id, m, a, v, r, o, n);
         this->_consume_count_rated_gas(20ULL, n, 422ULL);
 
         auto new_chi = _ok.state.chi.get();
@@ -708,7 +707,7 @@ namespace turbo::jam {
     void host_service_accumulate_t<CFG>::assign()
     {
         const auto [c, o, a] = this->_p.m.regs(std::index_sequence<7, 8, 9>{});
-        logger::trace("gas: {} service: {} host_service::assign c: {} o: 0x{:x} a: {}", this->_p.m.gas(), this->_p.service_id, c, o, a);
+        logger::trace("gas: {} service: {} host_service::assign c: {} o: 0x{:x} a: {}", this->_p.m.gas(), this->_e.service_id, c, o, a);
         this->_p.m.consume_gas(1818U);
         const auto q_bytes = this->_p.m.mem_read(o, 32 * CFG::Q_auth_queue_size);
         const auto q = jam::from_bytes<auth_queue_t<CFG>>(q_bytes);
@@ -716,7 +715,7 @@ namespace turbo::jam {
             this->_p.m.set_reg(7, machine::host_call_res_t::core);
             return;
         }
-        if (this->_p.service_id != _ok.state.chi.get().assign[c]) [[unlikely]] {
+        if (this->_e.service_id != _ok.state.chi.get().assign[c]) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
         }
@@ -734,7 +733,7 @@ namespace turbo::jam {
     {
         const auto [o, z] = this->_p.m.regs(std::index_sequence<7, 8>{});
         logger::trace("gas: {} service: {} host_service::designate o: 0x{:x} z: {}",
-            this->_p.m.gas(), this->_p.service_id, o, z);
+            this->_p.m.gas(), this->_e.service_id, o, z);
         this->_consume_count_rated_gas(302U, z, 1100ULL);
         static_assert(sizeof(validator_data_t) == 336U);
         if (z > std::numeric_limits<machine::register_val_t>::max() / sizeof(validator_data_t)) [[unlikely]]
@@ -745,7 +744,7 @@ namespace turbo::jam {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
         }
-        if (this->_p.service_id != _ok.state.chi.get().designate) [[unlikely]] {
+        if (this->_e.service_id != _ok.state.chi.get().designate) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
         }
@@ -766,7 +765,7 @@ namespace turbo::jam {
     template<typename CFG>
     void host_service_accumulate_t<CFG>::checkpoint()
     {
-        logger::trace("gas: {} service: {} host_service::checkpoint", this->_p.m.gas(), this->_p.service_id);
+        logger::trace("gas: {} service: {} host_service::checkpoint", this->_p.m.gas(), this->_e.service_id);
         this->_p.m.consume_gas(103U);
         _err = _ok;
         this->_p.m.set_reg(7, this->_p.m.gas());
@@ -777,7 +776,7 @@ namespace turbo::jam {
     {
         const auto [o, l, g, m, f, i] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10, 11, 12>{});
         logger::trace("gas: {} service: {} host_service::new o: 0x{:x} l: {} g: {} m: {} f: {} i: {}",
-            this->_p.m.gas(), this->_p.service_id, o, l, g, m, f, i);
+            this->_p.m.gas(), this->_e.service_id, o, l, g, m, f, i);
         this->_p.m.consume_gas(3855U);
 
         if (l > std::numeric_limits<uint32_t>::max()) [[unlikely]]
@@ -791,12 +790,12 @@ namespace turbo::jam {
             .bytes=uint64_t{81} + l,
             .deposit_offset=f,
             .items=2,
-            .creation_slot=this->_p.slot,
-            .parent_service=this->_p.service_id
+            .creation_slot=this->_e.slot,
+            .parent_service=this->_e.service_id
         };
         a.balance = a.threshold();
 
-        if  (f != 0 && this->_p.service_id != _ok.state.chi.get().bless) [[unlikely]] {
+        if  (f != 0 && this->_e.service_id != _ok.state.chi.get().bless) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
         }
@@ -809,9 +808,9 @@ namespace turbo::jam {
         }
         info.balance -= a.balance;
         auto created_id = _ok.new_service_id;
-        if (this->_p.service_id == _ok.state.chi.get().registrar && i < CFG::S_min_public_service_index) {
+        if (this->_e.service_id == _ok.state.chi.get().registrar && i < CFG::S_min_public_service_index) {
             // The registrar's requested ID is checked against the current invocation state.
-            if (this->_p.services.contains(i)) [[unlikely]] {
+            if (this->_e.services.contains(i)) [[unlikely]] {
                 this->_p.m.set_reg(7, machine::host_call_res_t::full);
                 return;
             }
@@ -821,9 +820,9 @@ namespace turbo::jam {
         }
 
         // commit the updated balance of the current service
-        this->_p.services.info_set(this->_p.service_id, std::move(info));
-        this->_p.services.info_set(created_id, std::move(a));
-        this->_p.services.lookup_set(created_id, lookup_meta_map_key_t{static_cast<buffer>(c), static_cast<uint32_t>(l)}, lookup_meta_map_val_t<CFG>{});
+        this->_e.services.info_set(this->_e.service_id, std::move(info));
+        this->_e.services.info_set(created_id, std::move(a));
+        this->_e.services.lookup_set(created_id, lookup_meta_map_key_t{static_cast<buffer>(c), static_cast<uint32_t>(l)}, lookup_meta_map_val_t<CFG>{});
         _ok.new_ids.emplace(created_id);
         this->_p.m.set_reg(7, created_id);
     }
@@ -833,13 +832,13 @@ namespace turbo::jam {
     {
         const auto [o, g, m] = this->_p.m.regs(std::index_sequence<7, 8, 9>{});
         logger::trace("gas: {} service: {} host_service::upgrade o: 0x{:x} g: {} m: {}",
-            this->_p.m.gas(), this->_p.service_id, o, g, m);
+            this->_p.m.gas(), this->_e.service_id, o, g, m);
         this->_p.m.consume_gas(1028ULL);
         auto info = this->_service_info();
         this->_p.m.mem_read(info.code_hash, o);
         info.min_item_gas = g;
         info.min_memo_gas = m;
-        this->_p.services.info_set(this->_p.service_id, std::move(info));
+        this->_e.services.info_set(this->_e.service_id, std::move(info));
         this->_p.m.set_reg(7, machine::host_call_res_t::ok);
     }
 
@@ -848,7 +847,7 @@ namespace turbo::jam {
     {
         const auto [d_raw, a, l, o] = this->_p.m.regs(std::index_sequence<7, 8, 9, 10>{});
         logger::trace("gas: {} service: {} host_service::transfer d_raw: {} a: {} l: {} o: 0x{:x}",
-            this->_p.m.gas(), this->_p.service_id, d_raw, a, l, o);
+            this->_p.m.gas(), this->_e.service_id, d_raw, a, l, o);
         this->_p.m.consume_gas(575ULL);
         const auto m = this->_p.m.mem_read(o, sizeof(deferred_transfer_metadata_t<CFG>));
         if (d_raw > std::numeric_limits<service_id_t>::max()) [[unlikely]] {
@@ -856,7 +855,7 @@ namespace turbo::jam {
             return;
         }
         const auto d = static_cast<service_id_t>(d_raw);
-        const auto d_info = this->_p.services.info_get(d);
+        const auto d_info = this->_e.services.info_get(d);
         if (!d_info) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::who);
             return;
@@ -873,8 +872,8 @@ namespace turbo::jam {
         }
         this->_p.m.consume_gas(l);
         info.balance -= a;
-        this->_p.services.info_set(this->_p.service_id, std::move(info));
-        _ok.transfers.emplace_back(this->_p.service_id, d, a, static_cast<buffer>(m), l);
+        this->_e.services.info_set(this->_e.service_id, std::move(info));
+        _ok.transfers.emplace_back(this->_e.service_id, d, a, static_cast<buffer>(m), l);
         this->_p.m.set_reg(7, machine::host_call_res_t::ok);
     }
 
@@ -882,16 +881,16 @@ namespace turbo::jam {
     void host_service_accumulate_t<CFG>::eject()
     {
         const auto [d, o] = this->_p.m.regs(std::index_sequence<7, 8>{});
-        logger::trace("gas: {} service: {} host_service::eject d: {} o: 0x{:x}", this->_p.m.gas(), this->_p.service_id, d, o);
+        logger::trace("gas: {} service: {} host_service::eject d: {} o: 0x{:x}", this->_p.m.gas(), this->_e.service_id, d, o);
         this->_p.m.consume_gas(458U);
         opaque_hash_t h;
         this->_p.m.mem_read(h, o);
         std::optional<service_info_t<CFG>> d_info{};
         if (d <= std::numeric_limits<service_id_t>::max()) [[likely]]
-            d_info = this->_p.services.info_get(d);
+            d_info = this->_e.services.info_get(d);
         opaque_hash_t exp_code_hash{};
-        memcpy(exp_code_hash.data(), &this->_p.service_id, sizeof(this->_p.service_id));
-        if (d == this->_p.service_id || !d_info || d_info->code_hash != exp_code_hash) [[unlikely]] {
+        memcpy(exp_code_hash.data(), &this->_e.service_id, sizeof(this->_e.service_id));
+        if (d == this->_e.service_id || !d_info || d_info->code_hash != exp_code_hash) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::who);
             return;
         }
@@ -901,18 +900,18 @@ namespace turbo::jam {
             return;
         }
         const lookup_meta_map_key_t lk{static_cast<buffer>(h), static_cast<uint32_t>(l)};
-        const auto lookup_res = this->_p.services.lookup_get(d, lk);
+        const auto lookup_res = this->_e.services.lookup_get(d, lk);
         if (!lookup_res) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
         }
-        if (lookup_res->size() == 2 && (*lookup_res)[1].slot() + CFG::D_preimage_expunge_delay < this->_p.slot.slot()) [[likely]] {
+        if (lookup_res->size() == 2 && (*lookup_res)[1].slot() + CFG::D_preimage_expunge_delay < this->_e.slot.slot()) [[likely]] {
             auto info = this->_service_info();
             info.balance += d_info->balance;
-            this->_p.services.info_set(this->_p.service_id, std::move(info));
-            this->_p.services.preimage_erase(d, h);
-            this->_p.services.lookup_erase(d, lk);
-            this->_p.services.info_erase(d);
+            this->_e.services.info_set(this->_e.service_id, std::move(info));
+            this->_e.services.preimage_erase(d, h);
+            this->_e.services.lookup_erase(d, lk);
+            this->_e.services.info_erase(d);
             _ok.ejected_ids.emplace(d);
             this->_p.m.set_reg(7, machine::host_call_res_t::ok);
             return;
@@ -924,7 +923,7 @@ namespace turbo::jam {
     void host_service_accumulate_t<CFG>::query()
     {
         const auto [o, z] = this->_p.m.regs(std::index_sequence<7, 8>{});
-        logger::trace("gas: {} service: {} host_service::query o: 0x{:x} z: {}", this->_p.m.gas(), this->_p.service_id, o, z);
+        logger::trace("gas: {} service: {} host_service::query o: 0x{:x} z: {}", this->_p.m.gas(), this->_e.service_id, o, z);
         this->_p.m.consume_gas(643ULL);
         lookup_meta_map_key_t key;
         if (z > std::numeric_limits<decltype(key.length)>::max()) [[unlikely]] {
@@ -933,7 +932,7 @@ namespace turbo::jam {
         }
         this->_p.m.mem_read(key.hash, o);
         key.length = static_cast<uint32_t>(z);
-        const auto a = this->_p.services.lookup_get(this->_p.service_id, key);
+        const auto a = this->_e.services.lookup_get(this->_e.service_id, key);
         if (!a) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::none);
             this->_p.m.set_reg(8, 0ULL);
@@ -965,7 +964,7 @@ namespace turbo::jam {
     void host_service_accumulate_t<CFG>::solicit()
     {
         const auto [o, z] = this->_p.m.regs(std::index_sequence<7, 8>{});
-        logger::trace("gas: {} service: {} host_service::solicit o: 0x{:x} z: {}", this->_p.m.gas(), this->_p.service_id, o, z);
+        logger::trace("gas: {} service: {} host_service::solicit o: 0x{:x} z: {}", this->_p.m.gas(), this->_e.service_id, o, z);
         this->_p.m.consume_gas(2193ULL);
         lookup_meta_map_key_t key;
         if (z > std::numeric_limits<decltype(key.length)>::max()) [[unlikely]] {
@@ -975,18 +974,18 @@ namespace turbo::jam {
         this->_p.m.mem_read(key.hash, o);
         key.length = static_cast<uint32_t>(z);
         auto info = this->_service_info();
-        auto a_res = this->_p.services.lookup_get(this->_p.service_id, key);
+        auto a_res = this->_e.services.lookup_get(this->_e.service_id, key);
         if (!a_res) {
             const auto add_ok = info.add_items(2U) && info.add_bytes(81U) && info.add_bytes(key.length);
             if (!add_ok) [[unlikely]] {
                 this->_p.m.set_reg(7, machine::host_call_res_t::full);
                 return;
             }
-            this->_p.services.lookup_set(this->_p.service_id, key, {});
-            this->_p.services.info_set(this->_p.service_id, std::move(info));
+            this->_e.services.lookup_set(this->_e.service_id, key, {});
+            this->_e.services.info_set(this->_e.service_id, std::move(info));
         } else if (a_res->size() == 2) {
-            a_res->emplace_back(this->_p.slot);
-            this->_p.services.lookup_set(this->_p.service_id, key, std::move(*a_res));
+            a_res->emplace_back(this->_e.slot);
+            this->_e.services.lookup_set(this->_e.service_id, key, std::move(*a_res));
         } else {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
@@ -998,7 +997,7 @@ namespace turbo::jam {
     void host_service_accumulate_t<CFG>::forget()
     {
         const auto [o, z] = this->_p.m.regs(std::index_sequence<7, 8>{});
-        logger::trace("gas: {} service: {} host_service::forget o: 0x{:x} z: {}", this->_p.m.gas(), this->_p.service_id, o, z);
+        logger::trace("gas: {} service: {} host_service::forget o: 0x{:x} z: {}", this->_p.m.gas(), this->_e.service_id, o, z);
         this->_p.m.consume_gas(3250U);
         lookup_meta_map_key_t key;
         if (z > std::numeric_limits<decltype(key.length)>::max()) [[unlikely]] {
@@ -1007,22 +1006,22 @@ namespace turbo::jam {
         }
         this->_p.m.mem_read(key.hash, o);
         key.length = static_cast<uint32_t>(z);
-        auto l_res = this->_p.services.lookup_get(this->_p.service_id, key);
-        if (l_res && (l_res->size() == 0 || (l_res->size() == 2 && (*l_res)[1].slot() + CFG::D_preimage_expunge_delay < this->_p.slot.slot()))) {
+        auto l_res = this->_e.services.lookup_get(this->_e.service_id, key);
+        if (l_res && (l_res->size() == 0 || (l_res->size() == 2 && (*l_res)[1].slot() + CFG::D_preimage_expunge_delay < this->_e.slot.slot()))) {
             auto info = this->_service_info();
             // this branch is activated only in the case of a numerical underflow and should never happen
             if (!(info.del_items(2U) && info.del_bytes(81U) && info.del_bytes(key.length))) [[unlikely]] {
                 this->_p.m.set_reg(7, machine::host_call_res_t::huh);
                 return;
             }
-            this->_p.services.info_set(this->_p.service_id, std::move(info));
-            this->_p.services.lookup_erase(this->_p.service_id, key);
-            this->_p.services.preimage_erase(this->_p.service_id, key.hash);
+            this->_e.services.info_set(this->_e.service_id, std::move(info));
+            this->_e.services.lookup_erase(this->_e.service_id, key);
+            this->_e.services.preimage_erase(this->_e.service_id, key.hash);
         } else if (l_res && l_res->size() == 1) {
-            l_res->emplace_back(this->_p.slot);
-            this->_p.services.lookup_set(this->_p.service_id, key, std::move(*l_res));
-        } else if (l_res && l_res->size() == 3 && (*l_res)[1].slot() + CFG::D_preimage_expunge_delay < this->_p.slot.slot()) {
-            this->_p.services.lookup_set(this->_p.service_id, key, {(*l_res)[2], this->_p.slot});
+            l_res->emplace_back(this->_e.slot);
+            this->_e.services.lookup_set(this->_e.service_id, key, std::move(*l_res));
+        } else if (l_res && l_res->size() == 3 && (*l_res)[1].slot() + CFG::D_preimage_expunge_delay < this->_e.slot.slot()) {
+            this->_e.services.lookup_set(this->_e.service_id, key, {(*l_res)[2], this->_e.slot});
         } else {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
@@ -1034,7 +1033,7 @@ namespace turbo::jam {
     void host_service_accumulate_t<CFG>::yield()
     {
         const auto [o] = this->_p.m.regs(std::index_sequence<7>{});
-        logger::trace("gas: {} service: {} host_service::yield o: 0x{:x}", this->_p.m.gas(), this->_p.service_id, o);
+        logger::trace("gas: {} service: {} host_service::yield o: 0x{:x}", this->_p.m.gas(), this->_e.service_id, o);
         this->_p.m.consume_gas(98ULL);
         opaque_hash_t h;
         this->_p.m.mem_read(h, o);
@@ -1047,7 +1046,7 @@ namespace turbo::jam {
     {
         const auto [s, o, z] = this->_p.m.regs(std::index_sequence<7, 8, 9>{});
         logger::trace("gas: {} service: {} host_service::provide s: {} o: 0x{:x} z: {}",
-            this->_p.m.gas(), this->_p.service_id, s, o, z);
+            this->_p.m.gas(), this->_e.service_id, s, o, z);
         this->_consume_octet_rated_gas(2264U, z, 3980U);
         if (z > std::numeric_limits<decltype(lookup_meta_map_key_t::length)>::max()) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
@@ -1061,7 +1060,7 @@ namespace turbo::jam {
         }
         const auto h = crypto::blake2b::digest<opaque_hash_t>(i);
         const lookup_meta_map_key_t key{static_cast<buffer>(h), static_cast<uint32_t>(z)};
-        if (const auto l_res = this->_p.services.lookup_get(s_id, key); !l_res || !l_res->empty()) [[unlikely]] {
+        if (const auto l_res = this->_e.services.lookup_get(s_id, key); !l_res || !l_res->empty()) [[unlikely]] {
             this->_p.m.set_reg(7, machine::host_call_res_t::huh);
             return;
         }

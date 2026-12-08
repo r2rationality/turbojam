@@ -7,8 +7,9 @@
 #include <initializer_list>
 #include <latch>
 #include <turbo/crypto/blake2b.hpp>
-#include <turbo/common/cli.hpp>
+#include <turbo/common/numeric-cast.hpp>
 #include <turbo/common/test.hpp>
+#include <turbo/common/text.hpp>
 #include <turbo/codec/json.hpp>
 #include "machine.hpp"
 #include "machine/program-builder.hpp"
@@ -112,7 +113,7 @@ namespace {
             const auto &m = j.as_object();
             res.reserve(m.size());
             for (const auto &[k, v] : m) {
-                res.emplace_hint(res.end(), turbo::cli::from_str<machine::address_val_t>(k), numeric_cast<gas_t>(v.as_int64()));
+                res.emplace_hint(res.end(), from_text<machine::address_val_t>(k), numeric_cast<gas_t>(v.as_int64()));
             }
             return res;
         }

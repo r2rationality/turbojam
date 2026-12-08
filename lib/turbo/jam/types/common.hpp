@@ -230,6 +230,22 @@ namespace turbo::jam {
     using validator_index_t = uint16_t;
     using core_index_t = uint16_t;
 
+    template<typename CFG>
+    struct validator_set_size_t {
+        validator_set_size_t(const size_t v):
+            _v{v}
+        {
+            if (v < CFG::V_validator_count_min || v > CFG::V_validator_count_max || v % 3U != 0U) [[unlikely]]
+                throw error{"unexpected validator count: {}", v};
+        }
+
+        operator size_t() const noexcept {
+            return _v;
+        }
+    private:
+        size_t _v;
+    };
+
     using header_hash_t = opaque_hash_t;
     using header_hash_span_t = std::span<const uint8_t, sizeof(header_hash_t)>;
     using state_root_t = opaque_hash_t;
@@ -391,6 +407,11 @@ namespace turbo::jam {
         opaque_hash_t tree_root;
         uint16_t index;
 
+        [[nodiscard]] bool has_work_package_hash() const noexcept
+        {
+            return (index & 0x8000U) != 0;
+        }
+
         void serialize(auto &archive)
         {
             using namespace std::string_view_literals;
@@ -472,7 +493,7 @@ namespace turbo::jam {
                 add(accumulate_gas, w.accumulate_gas_limit, CFG::GA_max_accumulate_gas, "accumulate gas");
                 add(imports, w.import_segments.size(), CFG::WM_max_work_package_imports, "import count");
                 for (const auto &segment: w.import_segments) {
-                    if ((segment.index & 0x8000U) == 0)
+                    if (!segment.has_work_package_hash())
                         continue;
                     if (imported_packages.insert(segment.tree_root).second && imported_packages.size() > CFG::J_max_report_dependencies - context.prerequisites.size()) [[unlikely]]
                         throw error{"work-package dependency count exceeds the limit: {}", CFG::J_max_report_dependencies};
@@ -560,13 +581,13 @@ namespace turbo::jam {
         }
     };
 
-    struct work_result_code_oversize_t {
+    struct work_result_oversize_t {
         void serialize(auto &)
         {
             // do nothing
         }
 
-        bool operator==(const work_result_code_oversize_t &) const
+        bool operator==(const work_result_oversize_t &) const
         {
             return true;
         }
@@ -591,7 +612,7 @@ namespace turbo::jam {
         work_result_bad_exports_t,
         work_result_bad_digest_t,
         work_result_bad_code_t,
-        work_result_code_oversize_t
+        work_result_oversize_t
     >;
     struct work_exec_result_t: work_exec_result_base_t {
         using base_type = work_exec_result_base_t;
@@ -608,7 +629,7 @@ namespace turbo::jam {
                 "bad_exports"sv,
                 "bad_digest"sv,
                 "bad_code"sv,
-                "code_oversize"sv
+                "oversize"sv
             };
             archive.process(codec::as_variant<base_type>(*this, names));
         }
@@ -646,8 +667,8 @@ namespace turbo::jam {
 
         work_digest_t() = default;
 
-        // (14.9) C - item-to-digest function
-        explicit work_digest_t(const work_item_t &w, work_exec_result_t l, const gas_t u):
+        // (14.10) C - item-to-digest function
+        work_digest_t(const work_item_t &w, work_exec_result_t l, const gas_t u):
             service_id{w.service},
             code_hash{w.code_hash},
             payload_hash{crypto::blake2b::digest<opaque_hash_t>(w.payload)},
@@ -705,8 +726,21 @@ namespace turbo::jam {
         erasure_root_t exports_root; // e
         uint16_t exports_count; // n
 
-        void serialize(auto &archive)
-        {
+        template<typename CFG>
+        static work_package_spec_t from_package(const work_package_t<CFG> &p, std::optional<buffer> bytes={}) {
+            std::optional<uint8_vector> bytes_storage{};
+            if (!bytes) {
+                encoder enc{p};
+                bytes_storage.emplace(std::move(enc.bytes()));
+                bytes.emplace(static_cast<buffer>(*bytes_storage));
+            }
+            return {
+                crypto::blake2b::digest<work_package_hash_t>(*bytes),
+                numeric_cast<decltype(length)>(bytes->size())
+            };
+        }
+
+        void serialize(auto &archive) {
             using namespace std::string_view_literals;
             archive.process("hash"sv, hash);
             archive.process("length"sv, length);
@@ -719,21 +753,12 @@ namespace turbo::jam {
         bool operator==(const work_package_spec_t &o) const = default;
     };
 
-    struct segment_root_lookup_item {
-        work_package_hash_t work_package_hash;
-        opaque_hash_t segment_tree_root;
-
-        void serialize(auto &archive)
-        {
-            using namespace std::string_view_literals;
-            archive.process("work_package_hash"sv, work_package_hash);
-            archive.process("segment_tree_root"sv, segment_tree_root);
-        }
-
-        bool operator==(const segment_root_lookup_item &o) const = default;
+    struct segment_root_lookup_config_t {
+        std::string key_name = "work_package_hash";
+        std::string val_name = "segment_tree_root";
     };
 
-    using segment_root_lookup_t = sequence_t<segment_root_lookup_item>;
+    using segment_root_lookup_t = flat_map_t<work_package_hash_t, opaque_hash_t, segment_root_lookup_config_t>;
 
     // JAM (11.2)
     template<typename CFG>
